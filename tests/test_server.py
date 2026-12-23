@@ -395,7 +395,7 @@ class TestMCPServer:
             result = await get_entity(entity_id="light.living_room", fields=["state"])
             
             # Verify the function call with fields parameter
-            mock_get_state.assert_called_with("light.living_room", fields=["state"])
+            mock_get_state.assert_called_with("light.living_room", fields=["state"], redact_sensitive=True)
             assert result == mock_filtered
             
             # Test with detailed=True
@@ -404,7 +404,7 @@ class TestMCPServer:
             result = await get_entity(entity_id="light.living_room", detailed=True)
             
             # Verify the function call with detailed parameter
-            mock_get_state.assert_called_with("light.living_room", lean=False)
+            mock_get_state.assert_called_with("light.living_room", lean=False, redact_sensitive=True)
             assert result == mock_entity
             
             # Test default lean mode
@@ -413,7 +413,7 @@ class TestMCPServer:
             result = await get_entity(entity_id="light.living_room")
             
             # Verify the function call with lean=True parameter
-            mock_get_state.assert_called_with("light.living_room", lean=True)
+            mock_get_state.assert_called_with("light.living_room", lean=True, redact_sensitive=True)
             assert result == mock_filtered
 
     @pytest.mark.asyncio
@@ -469,7 +469,8 @@ class TestMCPServer:
             )
 
             mock_call_service.assert_called_once_with(
-                "fan", "set_percentage", {"entity_id": "fan.bedroom", "percentage": 50}
+                "fan", "set_percentage", {"entity_id": "fan.bedroom", "percentage": 50},
+                redact_sensitive=True,
             )
             assert result["success"] is True
 

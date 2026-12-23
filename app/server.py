@@ -77,7 +77,7 @@ async def get_version() -> str:
 
 @mcp.tool()
 @async_handler("get_entity")
-async def get_entity(entity_id: str, fields: Optional[List[str]] = None, detailed: bool = False) -> dict:
+async def get_entity(entity_id: str, fields: Optional[List[str]] = None, detailed: bool = False, redact_sensitive: bool = True) -> dict:
     """
     Get the state of a Home Assistant entity with optional field filtering
     
@@ -85,6 +85,10 @@ async def get_entity(entity_id: str, fields: Optional[List[str]] = None, detaile
         entity_id: The entity ID to get (e.g. 'light.living_room')
         fields: Optional list of fields to include (e.g. ['state', 'attr.brightness'])
         detailed: If True, returns all entity fields without filtering
+        redact_sensitive: Credential attributes (e.g. a camera's
+                access_token and entity_picture proxy token) are redacted
+                by default, as in get_automation_config. Set False only
+                when the raw values are explicitly needed.
                 
     Examples:
         entity_id="light.living_room" - basic state check
@@ -94,17 +98,17 @@ async def get_entity(entity_id: str, fields: Optional[List[str]] = None, detaile
     logger.info(f"Getting entity state: {entity_id}")
     if detailed:
         # Return all fields
-        return await get_entity_state(entity_id, lean=False)
+        return await get_entity_state(entity_id, lean=False, redact_sensitive=redact_sensitive)
     elif fields:
         # Return only the specified fields
-        return await get_entity_state(entity_id, fields=fields)
+        return await get_entity_state(entity_id, fields=fields, redact_sensitive=redact_sensitive)
     else:
         # Return lean format with essential fields
-        return await get_entity_state(entity_id, lean=True)
+        return await get_entity_state(entity_id, lean=True, redact_sensitive=redact_sensitive)
 
 @mcp.tool()
 @async_handler("entity_action")
-async def entity_action(entity_id: str, action: str, params: Optional[Dict[str, Any]] = None) -> dict:
+async def entity_action(entity_id: str, action: str, params: Optional[Dict[str, Any]] = None, redact_sensitive: bool = True) -> dict:
     """
     Perform an action on a Home Assistant entity (on, off, toggle)
     
@@ -140,7 +144,7 @@ async def entity_action(entity_id: str, action: str, params: Optional[Dict[str, 
     data = {"entity_id": entity_id, **(params or {})}
     
     logger.info(f"Performing action '{action}' on entity: {entity_id} with params: {params}")
-    return await call_service(domain, service, data)
+    return await call_service(domain, service, data, redact_sensitive=redact_sensitive)
 
 @mcp.resource("hass://entities/{entity_id}")
 @async_handler("get_entity_resource")
@@ -250,7 +254,8 @@ async def list_entities(
     search_query: Optional[str] = None, 
     limit: int = 100,
     fields: Optional[List[str]] = None,
-    detailed: bool = False
+    detailed: bool = False,
+    redact_sensitive: bool = True
 ) -> List[Dict[str, Any]]:
     """
     Get a list of Home Assistant entities with optional filtering
@@ -262,7 +267,9 @@ async def list_entities(
         limit: Maximum number of entities to return (default: 100)
         fields: Optional list of specific fields to include in each entity
         detailed: If True, returns all entity fields without filtering
-    
+        redact_sensitive: Credential attributes are redacted by default,
+            as in get_entity; set False only for the raw values.
+
     Returns:
         A list of entity dictionaries with lean formatting by default
     
@@ -306,7 +313,8 @@ async def list_entities(
         search_query=search_query, 
         limit=limit,
         fields=fields,
-        lean=not detailed  # Use lean format unless detailed is requested
+        lean=not detailed,  # Use lean format unless detailed is requested
+        redact_sensitive=redact_sensitive
     )
 
 @mcp.resource("hass://entities")
@@ -1078,7 +1086,7 @@ async def restart_ha() -> Dict[str, Any]:
 
 @mcp.tool()
 @async_handler("call_service")
-async def call_service_tool(domain: str, service: str, data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+async def call_service_tool(domain: str, service: str, data: Optional[Dict[str, Any]] = None, redact_sensitive: bool = True) -> Dict[str, Any]:
     """
     Call any Home Assistant service (low-level API access)
     
@@ -1086,6 +1094,8 @@ async def call_service_tool(domain: str, service: str, data: Optional[Dict[str, 
         domain: The domain of the service (e.g., 'light', 'switch', 'automation')
         service: The service to call (e.g., 'turn_on', 'turn_off', 'toggle')
         data: Optional data to pass to the service (e.g., {'entity_id': 'light.living_room'})
+        redact_sensitive: Credential attributes in the affected entity
+            states are redacted by default, as in get_entity.
     
     Returns:
         A dictionary with success status, the domain/service called, and the
@@ -1099,7 +1109,7 @@ async def call_service_tool(domain: str, service: str, data: Optional[Dict[str, 
 
     """
     logger.info(f"Calling Home Assistant service: {domain}.{service} with data: {data}")
-    affected_entities = await call_service(domain, service, data or {})
+    affected_entities = await call_service(domain, service, data or {}, redact_sensitive=redact_sensitive)
     error = None
     if isinstance(affected_entities, dict) and "error" in affected_entities:
         error = affected_entities["error"]

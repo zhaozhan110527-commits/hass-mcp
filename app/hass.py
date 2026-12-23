@@ -214,7 +214,8 @@ async def get_hass_version() -> str:
 async def get_entity_state(
     entity_id: str,
     fields: Optional[List[str]] = None,
-    lean: bool = False
+    lean: bool = False,
+    redact_sensitive: bool = True
 ) -> Dict[str, Any]:
     """
     Get the state of a Home Assistant entity
@@ -224,6 +225,11 @@ async def get_entity_state(
         fields: Optional list of specific fields to include in the response
         lean: If True, returns a token-efficient version with minimal fields
               (overridden by fields parameter if provided)
+        redact_sensitive: Redact credential attributes by default, as in
+              get_automation_config: a camera's access_token and the token
+              in its entity_picture proxy URL are credentials, and the
+              result goes into an LLM context. Pass False only when the
+              raw values are explicitly needed.
     
     Returns:
         Entity state dictionary, optionally filtered to include only specified fields
@@ -247,7 +253,7 @@ async def get_entity_state(
     # Apply field filtering if requested
     if fields:
         # User-specified fields take precedence
-        return filter_fields(entity_data, fields)
+        result = filter_fields(entity_data, fields)
     elif lean:
         # Build domain-specific lean fields
         lean_fields = DEFAULT_LEAN_FIELDS.copy()
@@ -258,18 +264,20 @@ async def get_entity_state(
             for attr in DOMAIN_IMPORTANT_ATTRIBUTES[domain]:
                 lean_fields.append(f"attr.{attr}")
         
-        return filter_fields(entity_data, lean_fields)
+        result = filter_fields(entity_data, lean_fields)
     else:
         # Return full entity data
-        return entity_data
+        result = entity_data
+    return _redact_sensitive(result) if redact_sensitive else result
 
 @handle_api_errors
 async def get_entities(
-    domain: Optional[str] = None, 
-    search_query: Optional[str] = None, 
+    domain: Optional[str] = None,
+    search_query: Optional[str] = None,
     limit: int = 100,
     fields: Optional[List[str]] = None,
-    lean: bool = True
+    lean: bool = True,
+    redact_sensitive: bool = True
 ) -> List[Dict[str, Any]]:
     """
     Get a list of all entities from Home Assistant with optional filtering and search
@@ -280,6 +288,8 @@ async def get_entities(
         limit: Maximum number of entities to return (default: 100)
         fields: Optional list of specific fields to include in each entity
         lean: If True (default), returns token-efficient versions with minimal fields
+        redact_sensitive: Redact credential attributes by default (see
+              get_entity_state); pass False only for the raw values.
     
     Returns:
         List of entity dictionaries, optionally filtered by domain and search terms,
@@ -340,7 +350,7 @@ async def get_entities(
     # Apply field filtering if requested
     if fields:
         # Use explicit field list when provided
-        return [filter_fields(entity, fields) for entity in entities]
+        result = [filter_fields(entity, fields) for entity in entities]
     elif lean:
         # Apply domain-specific lean fields to each entity
         result = []
@@ -358,18 +368,24 @@ async def get_entities(
             
             # Filter and add to result
             result.append(filter_fields(entity, lean_fields))
-        
-        return result
     else:
         # Return full entities
-        return entities
+        result = entities
+    return _redact_sensitive(result) if redact_sensitive else result
 
 @handle_api_errors
-async def call_service(domain: str, service: str, data: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+async def call_service(
+    domain: str,
+    service: str,
+    data: Optional[Dict[str, Any]] = None,
+    redact_sensitive: bool = True,
+) -> List[Dict[str, Any]]:
     """Call a Home Assistant service.
 
     Returns:
         List of affected entity states (may be empty for services like reload).
+        Credential attributes in those states are redacted by default, as in
+        get_entity_state; pass redact_sensitive=False for the raw values.
     """
     domain = domain.lower()
     if not _VALID_DOMAIN.fullmatch(domain):
@@ -395,7 +411,8 @@ async def call_service(domain: str, service: str, data: Optional[Dict[str, Any]]
     global _entities_timestamp
     _entities_timestamp = 0
     
-    return response.json()
+    result = response.json()
+    return _redact_sensitive(result) if redact_sensitive else result
 
 @handle_api_errors
 async def summarize_domain(domain: str, example_limit: int = 3) -> Dict[str, Any]:

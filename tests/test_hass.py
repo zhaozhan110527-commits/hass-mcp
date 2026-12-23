@@ -409,3 +409,67 @@ class TestSSLContext:
         # Standard SSLContext loaded from the file, not truststore.
         assert isinstance(ctx, ssl.SSLContext)
         assert not isinstance(ctx, truststore.SSLContext)
+
+def _camera_state():
+    return {
+        "entity_id": "camera.front_door",
+        "state": "idle",
+        "attributes": {
+            "friendly_name": "Front Door",
+            "access_token": "cam-secret-token",
+            "entity_picture": "/api/camera_proxy/camera.front_door?token=cam-secret-token",
+            "brand": "Example",
+        },
+        "last_updated": "2026-12-23T00:00:00Z",
+    }
+
+
+def _mock_client(payload):
+    response = MagicMock()
+    response.raise_for_status = MagicMock()
+    response.json.return_value = payload
+    client = MagicMock()
+    client.get = AsyncMock(return_value=response)
+    client.post = AsyncMock(return_value=response)
+    return client
+
+
+async def test_entity_state_redacts_camera_token_by_default():
+    """A camera's access_token and its entity_picture proxy token are
+    credentials; even the lean view (which includes entity_picture for
+    cameras) must not hand them to the LLM context."""
+    from app import hass
+
+    with patch("app.hass.get_client", return_value=_mock_client(_camera_state())), \
+            patch("app.hass.get_area", AsyncMock(return_value=None)):
+        lean = await hass.get_entity_state("camera.front_door", lean=True)
+        detailed = await hass.get_entity_state("camera.front_door", lean=False)
+        raw = await hass.get_entity_state(
+            "camera.front_door", lean=False, redact_sensitive=False
+        )
+
+    assert lean["attributes"]["entity_picture"] == (
+        "/api/camera_proxy/camera.front_door?token=***"
+    )
+    assert detailed["attributes"]["access_token"] == "***"
+    assert detailed["attributes"]["entity_picture"].endswith("token=***")
+    assert detailed["attributes"]["brand"] == "Example"
+    assert raw["attributes"]["access_token"] == "cam-secret-token"
+
+
+async def test_entity_list_and_service_result_redact_tokens_by_default():
+    from app import hass
+
+    with patch("app.hass.get_client", return_value=_mock_client([_camera_state()])), \
+            patch("app.hass.get_all_areas", AsyncMock(return_value={})):
+        listed = await hass.get_entities(domain="camera", lean=False)
+        raw = await hass.get_entities(
+            domain="camera", lean=False, redact_sensitive=False
+        )
+    with patch("app.hass.get_client", return_value=_mock_client([_camera_state()])):
+        affected = await hass.call_service("camera", "turn_on", {})
+
+    assert listed[0]["attributes"]["access_token"] == "***"
+    assert raw[0]["attributes"]["access_token"] == "cam-secret-token"
+    assert affected[0]["attributes"]["access_token"] == "***"
+    assert affected[0]["attributes"]["entity_picture"].endswith("token=***")
